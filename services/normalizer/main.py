@@ -15,8 +15,6 @@ from pydantic import ValidationError
 from shared.event_schema import (
     EventSource,
     EventType,
-    NetworkMetadata,
-    Protocol,
     TelemetryEvent,
 )
 
@@ -39,12 +37,20 @@ CANONICAL_TOP_LEVEL_KEYS = {
     "event_type",
     "host_id",
     "sensor_id",
-    "network",
+    "source_ip",
+    "destination_ip",
+    "source_port",
+    "destination_port",
+    "protocol",
+    "tcp_flags",
+    "packet_size_bytes",
+    "payload_sample_b64",
     "process_name",
     "process_pid",
     "file_path",
     "command",
     "attributes",
+    "network",
 }
 
 
@@ -63,19 +69,14 @@ def parse_timestamp(ts_val: Any) -> datetime:
     return datetime.now(timezone.utc)
 
 
-def parse_protocol(proto_val: Any) -> Protocol | None:
-    """Convert raw protocol string into canonical Protocol enum."""
+def parse_protocol(proto_val: Any) -> str | None:
+    """Convert raw protocol string into canonical protocol uppercase literal."""
     if not proto_val:
         return None
-    val_str = str(proto_val).lower().strip()
-    if val_str == "tcp":
-        return Protocol.TCP
-    elif val_str == "udp":
-        return Protocol.UDP
-    elif val_str == "icmp":
-        return Protocol.ICMP
-    else:
-        return Protocol.OTHER
+    val_str = str(proto_val).upper().strip()
+    if val_str in ("TCP", "UDP", "ICMP"):
+        return val_str
+    return None
 
 
 def normalize_event(raw_data: dict[str, Any]) -> TelemetryEvent:
@@ -107,22 +108,23 @@ def normalize_event(raw_data: dict[str, Any]) -> TelemetryEvent:
     host_id = raw_data.get("host_id") or os.getenv("HOST_ID", "lab-host")
     sensor_id = raw_data.get("sensor_id") or os.getenv("SENSOR_ID", "network-sensor-01")
 
-    # 5. Network Metadata
-    network: NetworkMetadata | None = None
-    raw_net = raw_data.get("network")
-    if isinstance(raw_net, dict):
-        network = NetworkMetadata(
-            src_ip=raw_net.get("src_ip"),
-            dst_ip=raw_net.get("dst_ip"),
-            src_port=raw_net.get("src_port"),
-            dst_port=raw_net.get("dst_port"),
-            protocol=parse_protocol(raw_net.get("protocol")),
-            payload_size=raw_net.get("payload_size", 0),
-            interface=raw_net.get("interface"),
-        )
-
-    # 6. Attributes & Extra Fields Preservation
+    # 5. Attributes & Extra Fields Preservation
     attributes = dict(raw_data.get("attributes", {})) if isinstance(raw_data.get("attributes"), dict) else {}
+
+    # 6. Network Metadata extraction (supports both flat and nested 'network' schema)
+    raw_net = raw_data.get("network") if isinstance(raw_data.get("network"), dict) else {}
+
+    source_ip = raw_data.get("source_ip") or raw_net.get("src_ip")
+    destination_ip = raw_data.get("destination_ip") or raw_net.get("dst_ip")
+    source_port = raw_data.get("source_port") if raw_data.get("source_port") is not None else raw_net.get("src_port")
+    destination_port = raw_data.get("destination_port") if raw_data.get("destination_port") is not None else raw_net.get("dst_port")
+    protocol = parse_protocol(raw_data.get("protocol") or raw_net.get("protocol"))
+    packet_size_bytes = raw_data.get("packet_size_bytes") if raw_data.get("packet_size_bytes") is not None else raw_net.get("payload_size")
+    tcp_flags = list(raw_data.get("tcp_flags", []))
+    payload_sample_b64 = raw_data.get("payload_sample_b64")
+
+    if "interface" in raw_net and "interface" not in attributes:
+        attributes["interface"] = raw_net["interface"]
 
     # Preserve any unmapped top-level keys into attributes to prevent data loss
     for key, val in raw_data.items():
@@ -138,7 +140,14 @@ def normalize_event(raw_data: dict[str, Any]) -> TelemetryEvent:
         "event_type": event_type,
         "host_id": host_id,
         "sensor_id": sensor_id,
-        "network": network,
+        "source_ip": source_ip,
+        "destination_ip": destination_ip,
+        "source_port": source_port,
+        "destination_port": destination_port,
+        "protocol": protocol,
+        "tcp_flags": tcp_flags,
+        "packet_size_bytes": packet_size_bytes,
+        "payload_sample_b64": payload_sample_b64,
         "process_name": raw_data.get("process_name"),
         "process_pid": raw_data.get("process_pid"),
         "file_path": raw_data.get("file_path"),
@@ -147,7 +156,6 @@ def normalize_event(raw_data: dict[str, Any]) -> TelemetryEvent:
     }
 
     return TelemetryEvent.model_validate(canonical_dict)
-
 
 
 def append_normalized_event(event: TelemetryEvent) -> None:

@@ -13,7 +13,7 @@ from services.normalizer.main import (
     parse_protocol,
     parse_timestamp,
 )
-from shared.event_schema import EventSource, EventType, Protocol, TelemetryEvent
+from shared.event_schema import EventSource, EventType, TelemetryEvent
 
 
 def test_parse_timestamp():
@@ -30,11 +30,12 @@ def test_parse_timestamp():
 
 
 def test_parse_protocol():
-    assert parse_protocol("tcp") == Protocol.TCP
-    assert parse_protocol("UDP") == Protocol.UDP
-    assert parse_protocol("icmp") == Protocol.ICMP
-    assert parse_protocol("unknown") == Protocol.OTHER
+    assert parse_protocol("tcp") == "TCP"
+    assert parse_protocol("UDP") == "UDP"
+    assert parse_protocol("icmp") == "ICMP"
+    assert parse_protocol("unknown") is None
     assert parse_protocol(None) is None
+
 
 
 def test_normalize_event_valid_with_raw_id():
@@ -68,12 +69,12 @@ def test_normalize_event_valid_with_raw_id():
     assert event.event_type == EventType.NETWORK_ACTIVITY
     assert event.host_id == "test-host"
     assert event.sensor_id == "test-sensor"
-    assert event.network is not None
-    assert str(event.network.src_ip) == "192.168.1.10"
-    assert str(event.network.dst_ip) == "10.0.0.1"
-    assert event.network.src_port == 12345
-    assert event.network.dst_port == 80
-    assert event.network.protocol == Protocol.TCP
+    assert event.source_ip == "192.168.1.10"
+    assert event.destination_ip == "10.0.0.1"
+    assert event.source_port == 12345
+    assert event.destination_port == 80
+    assert event.protocol == "TCP"
+
 
     # Verify no silent data loss: unexpected extra field stored in attributes
     assert event.attributes.get("packet_hash") == "abc123hash"

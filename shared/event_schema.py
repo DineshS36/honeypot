@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
-
-from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress
+from typing import Any, Literal
+from uuid import UUID, uuid4
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, field_validator
 
 
 class EventSource(str, Enum):
     NETWORK_SENSOR = "network_sensor"
     HOST_SENSOR = "host_sensor"
-    DECOY = "decoy"
+    DECOY_SERVICE = "decoy_service"
 
 
 class EventType(str, Enum):
@@ -20,55 +20,40 @@ class EventType(str, Enum):
     COMMAND_EXECUTION = "command_execution"
 
 
-class Protocol(str, Enum):
-    TCP = "tcp"
-    UDP = "udp"
-    ICMP = "icmp"
-    OTHER = "other"
-
-
-class NetworkMetadata(BaseModel):
-    src_ip: IPvAnyAddress | None = None
-    dst_ip: IPvAnyAddress | None = None
-
-    src_port: int | None = Field(default=None, ge=0, le=65535)
-    dst_port: int | None = Field(default=None, ge=0, le=65535)
-
-    protocol: Protocol | None = None
-
-    payload_size: int = Field(default=0, ge=0)
-
-    interface: str | None = None
-
-
 class TelemetryEvent(BaseModel):
-    """
-    Canonical telemetry contract.
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
-    Every current and future telemetry source MUST emit this model.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str
-    timestamp: datetime
-
+    # Core Identifiers
+    event_id: str = Field(default_factory=lambda: str(uuid4()))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     source: EventSource
     event_type: EventType
-
-    host_id: str
     sensor_id: str
+    host_id: str = "lab-host"
 
-    network: NetworkMetadata | None = None
+    # Network Telemetry Fields (Optional depending on event_type)
+    source_ip: str | None = None
+    destination_ip: str | None = None
+    source_port: int | None = Field(default=None, ge=0, le=65535)
+    destination_port: int | None = Field(default=None, ge=0, le=65535)
+    protocol: Literal["TCP", "UDP", "ICMP"] | None = None
+    tcp_flags: list[str] = Field(default_factory=list)
+    packet_size_bytes: int | None = Field(default=None, ge=0)
+    payload_sample_b64: str | None = Field(default=None, max_length=1024)
 
+    # Host Telemetry Fields (Optional depending on event_type)
     process_name: str | None = None
-    process_pid: int | None = None
-
+    process_pid: int | None = Field(default=None, ge=0)
     file_path: str | None = None
     command: str | None = None
 
+    # Extensible Metadata Bag
     attributes: dict[str, Any] = Field(default_factory=dict)
 
-    @staticmethod
-    def utc_now() -> datetime:
-        return datetime.now(timezone.utc)
+    @field_validator("source_ip", "destination_ip", mode="before")
+    @classmethod
+    def validate_ip(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        # Validates valid IPv4/IPv6 string
+        return str(IPvAnyAddress(v))

@@ -3,15 +3,19 @@ from __future__ import annotations
 from .event_schema import (
     EventSource,
     EventType,
-    NetworkMetadata,
-    Protocol,
     TelemetryEvent,
+)
+from .feature_schema import (
+    FeatureSnapshot,
+    ProcessFeatures,
+    SourceIPFeatures,
 )
 
 __all__ = [
     "EventSource",
     "EventType",
-    "NetworkMetadata",
-    "Protocol",
     "TelemetryEvent",
+    "FeatureSnapshot",
+    "ProcessFeatures",
+    "SourceIPFeatures",
 ]
