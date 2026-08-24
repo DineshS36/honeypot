@@ -13,6 +13,7 @@ from shared.event_schema import TelemetryEvent
 from shared.feature_schema import FeatureSnapshot, ProcessFeatures, SourceIPFeatures
 from services.api.database import (
     get_db_connection,
+    get_event_by_id,
     get_latest_feature_snapshot,
     init_db,
     insert_event,
@@ -95,7 +96,7 @@ app = FastAPI(title="Honeypot Telemetry Platform API", version="2.0.0", lifespan
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "healthy", "milestone": "2"}
+    return {"status": "ok", "milestone": "2"}
 
 
 @app.get("/events")
@@ -127,6 +128,14 @@ async def stream_events() -> StreamingResponse:
             active_queues.remove(queue)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@app.get("/events/{event_id}")
+def get_event(event_id: str) -> dict:
+    event = get_event_by_id(event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail=f"Event {event_id} not found")
+    return event
 
 
 @app.get("/features", response_model=FeatureSnapshot)

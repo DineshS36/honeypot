@@ -168,75 +168,79 @@ def append_normalized_event(event: TelemetryEvent) -> None:
 
 
 def run_normalizer() -> None:
-    """Incremental normalizer loop consuming raw.jsonl and emitting normalized.jsonl."""
+    """Incremental normalizer loop consuming raw*.jsonl files and emitting normalized.jsonl."""
     QUEUE_DIR.mkdir(parents=True, exist_ok=True)
-    logger.info(f"Starting Normalizer: input={RAW_FILE}, output={NORMALIZED_FILE}")
+    logger.info(f"Starting Normalizer: directory={QUEUE_DIR}, output={NORMALIZED_FILE}")
 
-    cursor = 0
+    cursors: dict[Path, int] = {}
 
     while True:
-        if not RAW_FILE.exists():
-            time.sleep(POLL_INTERVAL)
-            continue
+        raw_files = sorted(list(QUEUE_DIR.glob("raw*.jsonl")))
+        if not raw_files and RAW_FILE.exists():
+            raw_files = [RAW_FILE]
 
-        try:
-            file_size = RAW_FILE.stat().st_size
-            if file_size < cursor:
-                logger.warning(f"File truncated detected: cursor={cursor} > size={file_size}. Resetting cursor to 0.")
-                cursor = 0
+        for raw_file in raw_files:
+            cursor = cursors.get(raw_file, 0)
+            try:
+                file_size = raw_file.stat().st_size
+                if file_size < cursor:
+                    logger.warning(f"File truncated detected on {raw_file.name}: cursor={cursor} > size={file_size}. Resetting cursor to 0.")
+                    cursor = 0
 
-            with RAW_FILE.open("r", encoding="utf-8") as handle:
-                handle.seek(cursor)
+                with raw_file.open("r", encoding="utf-8") as handle:
+                    handle.seek(cursor)
 
-                while True:
-                    line_start = handle.tell()
-                    line = handle.readline()
+                    while True:
+                        line_start = handle.tell()
+                        line = handle.readline()
 
-                    if not line:
-                        # EOF reached
-                        cursor = line_start
-                        break
+                        if not line:
+                            # EOF reached
+                            cursor = line_start
+                            break
 
-                    # Incomplete line check: writer has not finished writing newline
-                    if not (line.endswith("\n") or line.endswith("\r")):
-                        # Reset cursor to start of partial line and wait for producer
-                        cursor = line_start
-                        break
+                        # Incomplete line check: writer has not finished writing newline
+                        if not (line.endswith("\n") or line.endswith("\r")):
+                            # Reset cursor to start of partial line and wait for producer
+                            cursor = line_start
+                            break
 
-                    cursor = handle.tell()
-                    raw_str = line.strip()
+                        cursor = handle.tell()
+                        raw_str = line.strip()
 
-                    if not raw_str:
-                        # Blank line, ignore silently
-                        continue
+                        if not raw_str:
+                            # Blank line, ignore silently
+                            continue
 
-                    # 1. JSON parsing phase
-                    try:
-                        raw_data = json.loads(raw_str)
-                    except json.JSONDecodeError as err:
-                        logger.error(f"REJECTED malformed JSON [line offset {line_start}]: {err} | Raw content: {raw_str!r}")
-                        continue
+                        # 1. JSON parsing phase
+                        try:
+                            raw_data = json.loads(raw_str)
+                        except json.JSONDecodeError as err:
+                            logger.error(f"REJECTED malformed JSON [{raw_file.name} line offset {line_start}]: {err} | Raw content: {raw_str!r}")
+                            continue
 
-                    if not isinstance(raw_data, dict):
-                        logger.error(f"REJECTED non-object JSON [line offset {line_start}]: expected dict, got {type(raw_data).__name__}")
-                        continue
+                        if not isinstance(raw_data, dict):
+                            logger.error(f"REJECTED non-object JSON [{raw_file.name} line offset {line_start}]: expected dict, got {type(raw_data).__name__}")
+                            continue
 
-                    # 2. Schema normalization & validation phase
-                    try:
-                        event = normalize_event(raw_data)
-                    except (ValidationError, Exception) as err:
-                        logger.error(f"REJECTED schema invalid event [line offset {line_start}]: {err}")
-                        continue
+                        # 2. Schema normalization & validation phase
+                        try:
+                            event = normalize_event(raw_data)
+                        except (ValidationError, Exception) as err:
+                            logger.error(f"REJECTED schema invalid event [{raw_file.name} line offset {line_start}]: {err}")
+                            continue
 
-                    # 3. Output write phase
-                    try:
-                        append_normalized_event(event)
-                        logger.info(f"NORMALIZED event_id={event.event_id} source={event.source.value} type={event.event_type.value}")
-                    except Exception as err:
-                        logger.error(f"Failed writing normalized event [event_id={event.event_id}]: {err}")
+                        # 3. Output write phase
+                        try:
+                            append_normalized_event(event)
+                            logger.info(f"NORMALIZED event_id={event.event_id} source={event.source.value} type={event.event_type.value}")
+                        except Exception as err:
+                            logger.error(f"Failed writing normalized event [{raw_file.name} event_id={event.event_id}]: {err}")
 
-        except Exception as exc:
-            logger.error(f"Unexpected normalizer loop error: {exc}")
+            except Exception as exc:
+                logger.error(f"Unexpected normalizer error for {raw_file.name}: {exc}")
+
+            cursors[raw_file] = cursor
 
         time.sleep(POLL_INTERVAL)
 

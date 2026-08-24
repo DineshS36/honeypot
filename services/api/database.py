@@ -101,3 +101,20 @@ def get_latest_feature_snapshot() -> dict[str, Any] | None:
             "SELECT payload_json FROM feature_snapshots ORDER BY generated_at DESC LIMIT 1"
         ).fetchone()
         return json.loads(row["payload_json"]) if row else None
+
+
+def get_event_by_id(event_id: str) -> dict[str, Any] | None:
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM events WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        return json.loads(row["payload_json"]) if row else None
+
+
+def get_all_events(limit: int = 1000) -> list[dict[str, Any]]:
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            "SELECT payload_json FROM events ORDER BY timestamp DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+

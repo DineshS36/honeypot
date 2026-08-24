@@ -11,6 +11,7 @@ class EventSource(str, Enum):
     NETWORK_SENSOR = "network_sensor"
     HOST_SENSOR = "host_sensor"
     DECOY_SERVICE = "decoy_service"
+    TEST_GENERATOR = "test_generator"
 
 
 class EventType(str, Enum):

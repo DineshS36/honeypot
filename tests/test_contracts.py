@@ -35,6 +35,41 @@ def test_valid_host_process_event():
     assert event.attributes["ppid"] == 1000
 
 
+def test_valid_host_file_event():
+    event = TelemetryEvent(
+        source=EventSource.HOST_SENSOR,
+        event_type=EventType.FILE_MODIFICATION,
+        sensor_id="host-01",
+        process_name="bash",
+        process_pid=999,
+        file_path="/etc/passwd",
+    )
+    assert event.event_type == EventType.FILE_MODIFICATION
+    assert event.file_path == "/etc/passwd"
+
+
+def test_valid_host_command_event():
+    event = TelemetryEvent(
+        source=EventSource.HOST_SENSOR,
+        event_type=EventType.COMMAND_EXECUTION,
+        sensor_id="host-01",
+        process_name="sh",
+        command="cat /etc/shadow",
+    )
+    assert event.event_type == EventType.COMMAND_EXECUTION
+    assert event.command == "cat /etc/shadow"
+
+
+def test_valid_test_generator_event():
+    event = TelemetryEvent(
+        source=EventSource.TEST_GENERATOR,
+        event_type=EventType.NETWORK_ACTIVITY,
+        sensor_id="gen-01",
+        source_ip="10.0.0.5",
+    )
+    assert event.source == EventSource.TEST_GENERATOR
+
+
 def test_invalid_ip_raises_validation_error():
     with pytest.raises(ValidationError):
         TelemetryEvent(
@@ -42,6 +77,25 @@ def test_invalid_ip_raises_validation_error():
             event_type=EventType.NETWORK_ACTIVITY,
             sensor_id="net-01",
             source_ip="999.999.999.999",  # Invalid IP
+        )
+
+
+def test_invalid_enum_raises_validation_error():
+    with pytest.raises(ValidationError):
+        TelemetryEvent(
+            source="invalid_source",  # Invalid enum
+            event_type=EventType.NETWORK_ACTIVITY,
+            sensor_id="net-01",
+        )
+
+
+def test_extra_top_level_field_raises_validation_error():
+    with pytest.raises(ValidationError):
+        TelemetryEvent(
+            source=EventSource.NETWORK_SENSOR,
+            event_type=EventType.NETWORK_ACTIVITY,
+            sensor_id="net-01",
+            unregistered_extra_field="disallowed",
         )
 
 
@@ -62,7 +116,19 @@ def test_feature_snapshot_contract():
                 packets_per_second=0.5,
             )
         ],
-        process_features=[],
+        process_features=[
+            ProcessFeatures(
+                key="lab-host:1234:curl",
+                window_start=now,
+                window_end=now,
+                file_modifications=3,
+                cpu_mean_percent=12.5,
+                cpu_max_percent=25.0,
+                network_connections=1,
+            )
+        ],
     )
     assert len(snapshot.source_ip_features) == 1
     assert snapshot.source_ip_features[0].request_count == 10
+    assert len(snapshot.process_features) == 1
+    assert snapshot.process_features[0].file_modifications == 3
