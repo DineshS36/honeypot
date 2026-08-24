@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from scapy.all import AsyncSniffer, IP, IPv6, TCP, UDP
+from scapy.all import AsyncSniffer, IP, IPv6, TCP, UDP, ICMP
 
 
 QUEUE_DIR = Path(os.getenv("QUEUE_DIR", "/shared/events"))
@@ -26,6 +26,9 @@ def protocol_for_packet(packet) -> str:
 
     if UDP in packet:
         return "udp"
+
+    if ICMP in packet:
+        return "icmp"
 
     return "other"
 
