@@ -1,0 +1,85 @@
+services:
+
+  sensor:
+    build:
+      context: .
+      dockerfile: services/sensor/Dockerfile
+    container_name: honeypot-sensor
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      SENSOR_INTERFACE: ${SENSOR_INTERFACE:-any}
+      HOST_ID: ${HOST_ID:-lab-host}
+      SENSOR_ID: ${SENSOR_ID:-network-sensor-01}
+      QUEUE_DIR: /shared/events
+    volumes:
+      - telemetry_queue:/shared/events
+    restart: unless-stopped
+
+  normalizer:
+    build:
+      context: .
+      dockerfile: services/normalizer/Dockerfile
+    container_name: honeypot-normalizer
+    environment:
+      HOST_ID: ${HOST_ID:-lab-host}
+      QUEUE_DIR: /shared/events
+    volumes:
+      - telemetry_queue:/shared/events
+    restart: unless-stopped
+    depends_on:
+      - sensor
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    container_name: honeypot-api
+    ports:
+      - "8000:8000"
+    environment:
+      HOST_ID: ${HOST_ID:-lab-host}
+      QUEUE_DIR: /shared/events
+      DATABASE_PATH: /app/data/honeypot.db
+    volumes:
+      - telemetry_queue:/shared/events
+      - telemetry_data:/app/data
+    restart: unless-stopped
+    depends_on:
+      - normalizer
+
+  feature-builder:
+    build:
+      context: .
+      dockerfile: services/feature_builder/Dockerfile
+    container_name: honeypot-feature-builder
+    environment:
+      HOST_ID: ${HOST_ID:-lab-host}
+      DATABASE_PATH: /app/data/honeypot.db
+      FEATURE_BUILD_INTERVAL: "5.0"
+      FEATURE_WINDOW_SECONDS: "60"
+    volumes:
+      - telemetry_data:/app/data
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  test-generator:
+    build:
+      context: .
+      dockerfile: services/test_generator/Dockerfile
+    container_name: honeypot-test-generator
+    profiles:
+      - test
+    environment:
+      QUEUE_DIR: /shared/events
+      TEST_GEN_INTERVAL: "2.0"
+    volumes:
+      - telemetry_queue:/shared/events
+    restart: unless-stopped
+
+volumes:
+  telemetry_queue:
+  telemetry_data:
