@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import math
 import statistics
 import uuid
@@ -8,7 +9,12 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from pydantic import ValidationError
+
+from shared.event_schema import TelemetryEvent
 from shared.feature_schema import FeatureSnapshot, ProcessFeatures, SourceIPFeatures
+
+logger = logging.getLogger("feature_builder")
 
 
 def parse_event_dt(ts_val: Any) -> datetime:
@@ -47,30 +53,50 @@ def calculate_shannon_entropy(b64_str: str | None) -> float:
 def compute_feature_snapshot(
     events: list[dict[str, Any]], window_seconds: int = 60
 ) -> FeatureSnapshot:
+    if window_seconds <= 0:
+        raise ValueError("window_seconds must be greater than zero")
+
+    # Validate at the builder boundary and use the newest event as the window anchor.
+    validated_events: list[dict[str, Any]] = []
+    for event in events:
+        try:
+            validated_event = TelemetryEvent.model_validate(event)
+        except (ValidationError, TypeError):
+            logger.warning("Skipping malformed telemetry event")
+            continue
+        validated_events.append(validated_event.model_dump(mode="json"))
+
     now = datetime.now(timezone.utc)
-    feature_id = f"feat-{uuid.uuid4()}"
+    window_end = (
+        max(parse_event_dt(event["timestamp"]) for event in validated_events)
+        if validated_events
+        else now
+    )
+    if validated_events:
+        window_start = window_end.timestamp() - window_seconds
+        validated_events = [
+            event
+            for event in validated_events
+            if parse_event_dt(event["timestamp"]).timestamp() >= window_start
+        ]
+
+    feature_id = f"feat-{window_end.isoformat()}-{window_seconds}s"
 
     # Grouping events
     ip_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
     process_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
-    for event in events:
+    for event in validated_events:
         src_ip = event.get("source_ip")
         if src_ip:
             ip_events[src_ip].append(event)
 
+        host_id = event.get("host_id") or "lab-host"
         proc_pid = event.get("process_pid")
         proc_name = event.get("process_name")
-        host_id = event.get("host_id", "lab-host")
 
-        if proc_pid is not None or proc_name is not None or event.get("event_type") in (
-            "process_start",
-            "file_modification",
-            "command_execution",
-        ):
-            pid_str = str(proc_pid) if proc_pid is not None else "unknown"
-            name_str = proc_name if proc_name else "unknown"
-            key = f"{host_id}:{pid_str}:{name_str}"
+        if proc_pid is not None or proc_name is not None:
+            key = f"{host_id}:{proc_pid or 0}:{proc_name or 'unknown'}"
             process_events[key].append(event)
 
     # 1. Compute Source IP Features
@@ -81,20 +107,21 @@ def compute_feature_snapshot(
         w_end = timestamps[-1] if timestamps else now
 
         request_count = len(ev_list)
-
-        dest_ports = {
+        ports = set(
             e.get("destination_port")
             for e in ev_list
             if e.get("destination_port") is not None
-        }
-        unique_ports = len(dest_ports)
+        )
+        unique_ports = len(ports)
 
         payload_sizes = [
             e.get("packet_size_bytes")
             for e in ev_list
             if e.get("packet_size_bytes") is not None
         ]
-        average_payload_size = float(statistics.mean(payload_sizes)) if payload_sizes else 0.0
+        average_payload_size = (
+            float(statistics.mean(payload_sizes)) if payload_sizes else 0.0
+        )
 
         entropies = [
             calculate_shannon_entropy(e.get("payload_sample_b64"))
@@ -164,7 +191,7 @@ def compute_feature_snapshot(
             attrs = e.get("attributes", {})
             if isinstance(attrs, dict):
                 cpu_val = attrs.get("cpu_percent") or attrs.get("cpu_usage")
-                if isinstance(cpu_val, (int, float)):
+                if isinstance(cpu_val, (int, float)) and math.isfinite(float(cpu_val)):
                     cpu_vals.append(float(cpu_val))
 
             cmd = e.get("command")
@@ -180,8 +207,18 @@ def compute_feature_snapshot(
         metadata = {
             "event_count": len(ev_list),
             "command_count": len(commands),
+            "process_start_count": sum(
+                1 for event in ev_list if event.get("event_type") == "process_start"
+            ),
+            "file_modification_count": file_mods,
+            "network_activity_count": sum(
+                1
+                for event in ev_list
+                if event.get("event_type") == "network_activity"
+            ),
+            "cpu_min_percent": round(min(cpu_vals), 2) if cpu_vals else 0.0,
             "sample_commands": commands[:5],
-            "file_paths": list(set(file_paths))[:5],
+            "file_paths": sorted(set(file_paths))[:5],
         }
 
         process_features.append(
