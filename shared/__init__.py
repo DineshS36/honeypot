@@ -10,6 +10,12 @@ from .feature_schema import (
     ProcessFeatures,
     SourceIPFeatures,
 )
+from .detection_schema import (
+    Detection,
+    DetectionSeverity,
+    DetectionType,
+    RiskAssessment,
+)
 
 __all__ = [
     "EventSource",
@@ -18,4 +24,8 @@ __all__ = [
     "FeatureSnapshot",
     "ProcessFeatures",
     "SourceIPFeatures",
+    "Detection",
+    "DetectionSeverity",
+    "DetectionType",
+    "RiskAssessment",
 ]

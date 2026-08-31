@@ -49,6 +49,34 @@ def init_db() -> None:
             );
 
             CREATE INDEX IF NOT EXISTS idx_snapshots_generated ON feature_snapshots(generated_at);
+
+            CREATE TABLE IF NOT EXISTS detections (
+                detection_id TEXT PRIMARY KEY,
+                detection_type TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                score REAL NOT NULL,
+                correlation_key TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_detections_timestamp ON detections(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_detections_source_key ON detections(source_key);
+            CREATE INDEX IF NOT EXISTS idx_detections_type ON detections(detection_type);
+            CREATE INDEX IF NOT EXISTS idx_detections_correlation ON detections(correlation_key);
+
+            CREATE TABLE IF NOT EXISTS risk_assessments (
+                assessment_id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                risk_score REAL NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_risk_timestamp ON risk_assessments(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_risk_source_key ON risk_assessments(source_key);
         """)
 
 
@@ -118,3 +146,71 @@ def get_all_events(limit: int = 1000) -> list[dict[str, Any]]:
         ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
 
+
+def insert_detection(detection_dict: dict[str, Any]) -> None:
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO detections (
+                detection_id, detection_type, timestamp, source_key,
+                severity, confidence, score, correlation_key, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                detection_dict["detection_id"],
+                detection_dict["detection_type"],
+                detection_dict["timestamp"],
+                detection_dict["source_key"],
+                detection_dict["severity"],
+                detection_dict["confidence"],
+                detection_dict["score"],
+                detection_dict["correlation_key"],
+                json.dumps(detection_dict),
+            ),
+        )
+
+
+def insert_risk_assessment(assessment_dict: dict[str, Any]) -> None:
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO risk_assessments (
+                assessment_id, timestamp, source_key, risk_score, payload_json
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                assessment_dict["assessment_id"],
+                assessment_dict["timestamp"],
+                assessment_dict["source_key"],
+                assessment_dict["risk_score"],
+                json.dumps(assessment_dict),
+            ),
+        )
+
+
+def get_recent_detections(limit: int = 50, detection_type: str | None = None) -> list[dict[str, Any]]:
+    with get_db_connection() as conn:
+        if detection_type:
+            rows = conn.execute(
+                "SELECT payload_json FROM detections WHERE detection_type = ? ORDER BY timestamp DESC LIMIT ?",
+                (detection_type, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT payload_json FROM detections ORDER BY timestamp DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+
+
+def get_latest_risk_assessment(source_key: str | None = None) -> dict[str, Any] | None:
+    with get_db_connection() as conn:
+        if source_key:
+            row = conn.execute(
+                "SELECT payload_json FROM risk_assessments WHERE source_key = ? ORDER BY timestamp DESC LIMIT 1",
+                (source_key,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT payload_json FROM risk_assessments ORDER BY timestamp DESC LIMIT 1"
+            ).fetchone()
+        return json.loads(row["payload_json"]) if row else None
