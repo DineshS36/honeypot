@@ -49,6 +49,23 @@ def init_db() -> None:
             );
 
             CREATE INDEX IF NOT EXISTS idx_snapshots_generated ON feature_snapshots(generated_at);
+            
+            CREATE TABLE IF NOT EXISTS detections (
+                detection_id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                detection_type TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                rule_name TEXT NOT NULL,
+                source_ip TEXT,
+                host_id TEXT,
+                sensor_id TEXT,
+                payload_json TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_detections_timestamp ON detections(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_detections_type ON detections(detection_type);
+            CREATE INDEX IF NOT EXISTS idx_detections_severity ON detections(severity);
+            CREATE INDEX IF NOT EXISTS idx_detections_source_ip ON detections(source_ip);
         """)
 
 
@@ -118,3 +135,88 @@ def get_all_events(limit: int = 1000) -> list[dict[str, Any]]:
         ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
 
+
+def insert_detection(detection_dict: dict[str, Any]) -> None:
+    """Insert a detection alert into the database."""
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO detections (
+                detection_id, timestamp, detection_type, severity, rule_name,
+                source_ip, host_id, sensor_id, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                detection_dict["detection_id"],
+                detection_dict["timestamp"],
+                detection_dict["detection_type"],
+                detection_dict["severity"],
+                detection_dict["rule_name"],
+                detection_dict.get("source_ip"),
+                detection_dict.get("host_id"),
+                detection_dict.get("sensor_id"),
+                json.dumps(detection_dict),
+            ),
+        )
+
+
+def get_detections(
+    limit: int = 100,
+    detection_type: str | None = None,
+    severity: str | None = None,
+    source_ip: str | None = None,
+) -> list[dict[str, Any]]:
+    """Retrieve detections from the database with optional filtering."""
+    with get_db_connection() as conn:
+        query = "SELECT payload_json FROM detections WHERE 1=1"
+        params = []
+        
+        if detection_type:
+            query += " AND detection_type = ?"
+            params.append(detection_type)
+        if severity:
+            query += " AND severity = ?"
+            params.append(severity)
+        if source_ip:
+            query += " AND source_ip = ?"
+            params.append(source_ip)
+        
+        query += " ORDER BY timestamp DESC LIMIT ?"
+        params.append(limit)
+        
+        rows = conn.execute(query, params).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+
+
+def get_detection_by_id(detection_id: str) -> dict[str, Any] | None:
+    """Retrieve a specific detection by ID."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM detections WHERE detection_id = ?", (detection_id,)
+        ).fetchone()
+        return json.loads(row["payload_json"]) if row else None
+
+
+def get_detections_summary() -> dict[str, Any]:
+    """Get a summary of detections."""
+    with get_db_connection() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
+        
+        by_type = conn.execute(
+            "SELECT detection_type, COUNT(*) FROM detections GROUP BY detection_type"
+        ).fetchall()
+        
+        by_severity = conn.execute(
+            "SELECT severity, COUNT(*) FROM detections GROUP BY severity"
+        ).fetchall()
+        
+        latest = conn.execute(
+            "SELECT payload_json FROM detections ORDER BY timestamp DESC LIMIT 5"
+        ).fetchall()
+        
+        return {
+            "total_detections": total,
+            "by_type": {row["detection_type"]: row[1] for row in by_type},
+            "by_severity": {row["severity"]: row[1] for row in by_severity},
+            "latest": [json.loads(row["payload_json"]) for row in latest],
+        }
